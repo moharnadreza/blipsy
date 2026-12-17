@@ -14,9 +14,19 @@ struct OutageHistoryView: View {
         let f = DateFormatter(); f.dateFormat = "EEEE, MMM d"; return f
     }()
 
+    /// The list shows the last 7 days, capped to the most recent outages, so a very
+    /// flappy connection (thousands of 2s blips) still scrolls smoothly. Everything
+    /// stays on disk (30 days); the rest is summarized as a count, not listed.
+    private static let displayWindow: TimeInterval = 7 * 24 * 3600
+    private static let maxRows = 200
+
     var body: some View {
         let now = Date()
-        let groups = grouped(history.outages(now: now), now: now)
+        let all = history.outages(now: now)                       // newest first
+        let windowStart = now.addingTimeInterval(-Self.displayWindow)
+        let shown = Array(all.filter { ($0.end ?? now) >= windowStart }.prefix(Self.maxRows))
+        let groups = grouped(shown, now: now)
+        let hidden = all.count - shown.count
 
         VStack(alignment: .leading, spacing: 0) {
             BrandHeader(title: "Outage history")
@@ -31,7 +41,7 @@ struct OutageHistoryView: View {
             }
             Divider()
 
-            if groups.isEmpty {
+            if all.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.circle").font(.system(size: 30)).foregroundStyle(Color(nsColor: .systemGreen))
                     Text("No outages recorded").font(.system(size: 13, weight: .medium))
@@ -39,21 +49,31 @@ struct OutageHistoryView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if scrolls {
-                ScrollView { list(groups, now: now) }
+                ScrollView { content(groups, hidden: hidden, now: now) }
             } else {
-                list(groups, now: now)
+                content(groups, hidden: hidden, now: now)
                 Spacer(minLength: 0)
             }
         }
         .frame(width: 380, height: 460)
     }
 
-    private func list(_ groups: [DayGroup], now: Date) -> some View {
-        // Lazy so only the visible day sections are built; a plain VStack renders
-        // every outage up front and makes scrolling laggy with a long history.
+    private func content(_ groups: [DayGroup], hidden: Int, now: Date) -> some View {
+        // Lazy so only visible day sections are built.
         LazyVStack(alignment: .leading, spacing: 20) {
-            ForEach(groups, id: \.day) { group in
-                section(group, now: now)
+            if groups.isEmpty {
+                Text("No outages in the last 7 days")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center).padding(.top, 20)
+            } else {
+                ForEach(groups, id: \.day) { group in
+                    section(group, now: now)
+                }
+            }
+            if hidden > 0 {
+                Text("\(hidden) more outages kept but not listed")
+                    .font(.system(size: 11)).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, alignment: .center).padding(.top, 8)
             }
         }
         .padding(16)
